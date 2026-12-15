@@ -29,6 +29,7 @@ import {
   SelectTrigger,
 } from "@/components/ui/select"
 import { COURSES, courseLabel, parseCourse, type CourseId } from "@/lib/course"
+import { saveCourse } from "@/lib/course-preference"
 import { readModelCall, type HelpMode, type ModelCallLog } from "@/lib/model-call"
 import { listSolves, saveFollowUps, saveSolve, type SavedSolve } from "@/lib/solve-history"
 import type { SolveSuccess, SolvedQuestion, VisionStatus } from "@/lib/vision"
@@ -117,8 +118,14 @@ async function fileToJpeg(file: File): Promise<File> {
   }
 }
 
-export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
-  const [course, setCourse] = useState<CourseId>("algebra-1")
+export function MathBuddy({
+  initialStatus,
+  initialCourse,
+}: {
+  initialStatus: VisionStatus
+  initialCourse: CourseId
+}) {
+  const [course, setCourse] = useState<CourseId>(initialCourse)
   const [status] = useState(initialStatus)
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null)
   const [questions, setQuestions] = useState<string[]>([])
@@ -301,6 +308,7 @@ export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
     const next = COURSES.find((item) => item.id === value)
     if (!next) return
     setCourse(next.id)
+    saveCourse(next.id)
     if (phase === "loading" || phase === "reading") return
     setResult(null)
     setFailure(null)
