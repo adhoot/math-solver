@@ -29,6 +29,7 @@ import {
   SelectTrigger,
 } from "@/components/ui/select"
 import { COURSES, courseLabel, parseCourse, type CourseId } from "@/lib/course"
+import { saveCourse } from "@/lib/course-preference"
 import { readModelCall, type HelpMode, type ModelCallLog } from "@/lib/model-call"
 import { listSolves, saveFollowUps, saveSolve, type SavedSolve } from "@/lib/solve-history"
 import type { SolveSuccess, SolvedQuestion, VisionStatus } from "@/lib/vision"
@@ -117,10 +118,18 @@ async function fileToJpeg(file: File): Promise<File> {
   }
 }
 
-export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
-  const [course, setCourse] = useState<CourseId>("algebra-1")
+export function MathBuddy({
+  initialStatus,
+  initialCourse,
+}: {
+  initialStatus: VisionStatus
+  initialCourse: CourseId
+}) {
+  const [course, setCourse] = useState<CourseId>(initialCourse)
   const [status] = useState(initialStatus)
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null)
+  // The full photo before cropping. "Crop again" starts from this, not from the last crop.
+  const [sourceUrl, setSourceUrl] = useState<string | null>(null)
   const [questions, setQuestions] = useState<string[]>([])
   const [solveMode, setSolveMode] = useState<SolveMode>("all")
   const [helpMode, setHelpMode] = useState<HelpMode>("solve")
@@ -145,6 +154,7 @@ export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
   const streamRef = useRef<MediaStream | null>(null)
   const uploadRef = useRef<HTMLInputElement>(null)
   const photoUrlRef = useRef<string | null>(null)
+  const sourceUrlRef = useRef<string | null>(null)
   const persistedCalls = useRef(new Set<string>())
 
   function carryCalls(extra?: ModelCallLog): ModelCallLog[] {
@@ -168,6 +178,9 @@ export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
     return () => {
       streamRef.current?.getTracks().forEach((track) => track.stop())
       if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current)
+      if (sourceUrlRef.current && sourceUrlRef.current !== photoUrlRef.current) {
+        URL.revokeObjectURL(sourceUrlRef.current)
+      }
     }
   }, [])
 
@@ -188,11 +201,31 @@ export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
     setCameraOn(false)
   }
 
-  function rememberPhoto(file: File) {
+  /** Start over with a new full photo. It is both the source and the current picture. */
+  function showNewPhoto(file: File) {
+    if (sourceUrlRef.current && sourceUrlRef.current !== photoUrlRef.current) {
+      URL.revokeObjectURL(sourceUrlRef.current)
+    }
     if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current)
     const url = URL.createObjectURL(file)
     photoUrlRef.current = url
+    sourceUrlRef.current = url
+    setSourceUrl(url)
     setPhoto({ file, url })
+  }
+
+  /** Replace the current picture with a crop, keeping the full photo for another crop. */
+  function showCrop(file: File) {
+    if (photoUrlRef.current && photoUrlRef.current !== sourceUrlRef.current) {
+      URL.revokeObjectURL(photoUrlRef.current)
+    }
+    const url = URL.createObjectURL(file)
+    photoUrlRef.current = url
+    setPhoto({ file, url })
+  }
+
+  function rememberPhoto(file: File) {
+    showNewPhoto(file)
     setQuestions([])
     setSolveMode("all")
     setChosenIndex(0)
@@ -301,6 +334,7 @@ export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
     const next = COURSES.find((item) => item.id === value)
     if (!next) return
     setCourse(next.id)
+    saveCourse(next.id)
     if (phase === "loading" || phase === "reading") return
     setResult(null)
     setFailure(null)
@@ -538,15 +572,12 @@ export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
 
   function openSaved(entry: SavedSolve) {
     stopCamera()
-    if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current)
-    const url = URL.createObjectURL(entry.image)
-    photoUrlRef.current = url
-    setPhoto({
-      file: new File([entry.image], "question.jpg", {
+    // History keeps only the cropped picture, so a re-crop starts from that.
+    showNewPhoto(
+      new File([entry.image], "question.jpg", {
         type: entry.image.type || "image/jpeg",
       }),
-      url,
-    })
+    )
     setCourse(entry.course)
     setQuestions(entry.questions)
     setSolveMode(entry.solveMode)
@@ -720,13 +751,10 @@ export function MathBuddy({ initialStatus }: { initialStatus: VisionStatus }) {
                 >
                   {photo && phase === "crop" ? (
                     <PhotoCrop
-                      url={photo.url}
+                      url={sourceUrl ?? photo.url}
                       busy={busy}
                       onUse={(file) => {
-                        if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current)
-                        const url = URL.createObjectURL(file)
-                        photoUrlRef.current = url
-                        setPhoto({ file, url })
+                        showCrop(file)
                         void readCrop(file)
                       }}
                     />
